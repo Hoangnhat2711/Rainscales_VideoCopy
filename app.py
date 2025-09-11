@@ -11,13 +11,14 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QLineEdit, QCheckBox, QFrame, QProgressBar, QScrollArea,
     QComboBox, QTreeWidget, QTreeWidgetItem, QTextEdit, QFileDialog, QMessageBox,
-    QSizePolicy, QHeaderView
+    QSizePolicy, QHeaderView, QSplitter
 )
 from PySide6.QtCore import Qt, QThread, Signal, QObject, Slot
-from PySide6.QtGui import QFont, QColor, QPalette
+from PySide6.QtGui import QFont, QColor, QPalette, QIcon, QPixmap
 
 # --- Import theme library ---
 from qt_material import apply_stylesheet
+import qtawesome as qta
 
 # --- Import from our existing modules ---
 import config
@@ -166,58 +167,65 @@ class DriveMonitor(QObject):
 class DriveWidget(QWidget):
     selection_changed = Signal(str, bool)
 
-    def __init__(self, mountpoint, description):
+    def __init__(self, mountpoint, description, total_size_gb):
         super().__init__()
         self.mountpoint = mountpoint
         
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 5)
-        main_layout.setSpacing(2)
+        main_layout.setContentsMargins(0, 0, 0, 8)
+        main_layout.setSpacing(0)
 
-        container_frame = QFrame(self)
-        container_frame.setObjectName("DriveWidgetFrame")
-        container_frame.setProperty("class", "card")
+        self.container_frame = QFrame(self)
+        self.container_frame.setObjectName("DriveWidgetFrame")
         
-        frame_layout = QGridLayout(container_frame)
-        frame_layout.setContentsMargins(10, 5, 10, 5)
+        frame_layout = QGridLayout(self.container_frame)
+        frame_layout.setContentsMargins(10, 8, 10, 8)
+        frame_layout.setSpacing(8)
 
         self.checkbox = QCheckBox()
         self.checkbox.stateChanged.connect(self.on_toggle)
-        frame_layout.addWidget(self.checkbox, 0, 0, 2, 1)
+        frame_layout.addWidget(self.checkbox, 0, 0, 2, 1, Qt.AlignmentFlag.AlignTop)
+
+        drive_icon = qta.icon('fa5s.hdd', color='#fcfcfc')
+        icon_label = QLabel()
+        icon_label.setPixmap(drive_icon.pixmap(22, 22))
+        frame_layout.addWidget(icon_label, 0, 1, 2, 1, Qt.AlignmentFlag.AlignTop)
 
         self.name_label = QLabel(get_drive_name_from_mountpoint(mountpoint))
-        self.name_label.setFont(QFont("Arial", 10, QFont.Weight.Bold))
-        frame_layout.addWidget(self.name_label, 0, 1)
+        self.name_label.setObjectName("DriveNameLabel")
+        frame_layout.addWidget(self.name_label, 0, 2)
         
         self.speed_label = QLabel("")
+        self.speed_label.setObjectName("DriveSpeedLabel")
         self.speed_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        frame_layout.addWidget(self.speed_label, 0, 2)
+        frame_layout.addWidget(self.speed_label, 0, 3)
         
-        self.description_label = QLabel(description)
-        palette = self.description_label.palette()
-        palette.setColor(QPalette.ColorRole.WindowText, QColor("gray"))
-        self.description_label.setPalette(palette)
-        frame_layout.addWidget(self.description_label, 1, 1, 1, 2)
+        desc_text = f"{total_size_gb:.1f} GB | {description}"
+        self.description_label = QLabel(desc_text)
+        self.description_label.setObjectName("DriveDescLabel")
+        frame_layout.addWidget(self.description_label, 1, 2, 1, 2)
+
+        frame_layout.setColumnStretch(2, 1)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(5)
+        self.progress_bar.setFixedHeight(4)
         self.progress_bar.setValue(0)
+        self.progress_bar.setObjectName("DriveProgressBar")
         
-        main_layout.addWidget(container_frame)
+        main_layout.addWidget(self.container_frame)
         main_layout.addWidget(self.progress_bar)
-        
-        self.setStyleSheet("""
-            QFrame#DriveWidgetFrame {
-                background-color: #2E2E2E;
-                border-radius: 10px;
-            }
-        """)
 
     def on_toggle(self, state):
         self.selection_changed.emit(self.mountpoint, state == Qt.CheckState.Checked.value)
+        if state == Qt.CheckState.Checked.value:
+            self.container_frame.setProperty("checked", "true")
+        else:
+            self.container_frame.setProperty("checked", "false")
+        self.container_frame.style().polish(self.container_frame)
+
 
     def start_scan(self):
         self.progress_bar.setRange(0, 0) # Indeterminate mode
@@ -233,13 +241,15 @@ class DriveWidget(QWidget):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.clear_speed()
-    
+        self.description_label.setProperty("status", "")
+        self.description_label.style().polish(self.description_label)
+
+
     def show_ejected_status(self):
         self.checkbox.setEnabled(False)
         self.description_label.setText("✔ Đã tháo an toàn")
-        palette = self.description_label.palette()
-        palette.setColor(QPalette.ColorRole.WindowText, QColor(config.COLOR_STATUS_SUCCESS))
-        self.description_label.setPalette(palette)
+        self.description_label.setProperty("status", "success")
+        self.description_label.style().polish(self.description_label)
         self.progress_bar.setValue(100)
         self.clear_speed()
 
@@ -255,9 +265,21 @@ class AutoCopierApp(QMainWindow):
     def __init__(self):
         super().__init__()
         
+        # --- Icon Setup ---
+        self.icons = {
+            "folder": qta.icon('fa5s.folder-open', color='#ffd740'),
+            "drive": qta.icon('fa5s.hdd', color='#fcfcfc'),
+            "settings": qta.icon('fa5s.cog', color='#fcfcfc'),
+            "start": qta.icon('fa5s.play-circle', color='#fcfcfc'),
+            "select_all": qta.icon('fa5s.check-double', color='#fcfcfc'),
+            "deselect": qta.icon('fa5s.square', color='#fcfcfc'),
+            "refresh": qta.icon('fa5s.sync-alt', color='#fcfcfc')
+        }
+        
         # --- Window Setup ---
         self.setWindowTitle("Auto Video Copier Pro+")
-        self.setGeometry(100, 100, 1100, 900)
+        self.setGeometry(100, 100, 1200, 800) # Increased size
+        self.setWindowIcon(self.icons["drive"])
 
         # --- App State Variables ---
         self.destination_path = ""
@@ -357,33 +379,73 @@ class AutoCopierApp(QMainWindow):
     def create_widgets(self):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
-        main_layout = QVBoxLayout(central_widget)
+        main_layout = QHBoxLayout(central_widget) # Ensure this is QHBoxLayout
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
-        top_frame = QFrame()
-        top_layout = QHBoxLayout(top_frame)
-        
-        self._create_left_panel(top_layout)
-        self._create_top_right_controls(top_layout)
+        # --- Master Left Panel (Controls) ---
+        self._create_master_left_panel(main_layout)
 
-        bottom_frame = QFrame()
-        bottom_layout = QHBoxLayout(bottom_frame)
-        self._create_file_list_panel(bottom_layout)
-        self._create_log_panel(bottom_layout)
-        
-        main_layout.addWidget(top_frame)
-        main_layout.addWidget(bottom_frame, 1) # Make bottom frame expand
+        # --- Master Right Panel (Tasks & Logs) with Splitter ---
+        self._create_master_right_panel(main_layout)
 
-        self._create_progress_frame(main_layout)
-        self._create_action_frame(main_layout)
+    def _create_master_left_panel(self, master_layout):
+        left_container = QFrame()
+        left_container.setObjectName("LeftPanel")
+        left_container.setFixedWidth(380)
+        
+        panel_layout = QVBoxLayout(left_container)
+        panel_layout.setContentsMargins(12, 12, 12, 12)
+        panel_layout.setSpacing(10)
 
-    def _create_left_panel(self, master_layout):
-        left_panel = QFrame()
-        left_panel.setFixedWidth(350)
-        left_panel.setProperty("class", "card")
-        panel_layout = QVBoxLayout(left_panel)
+        # --- Settings & Actions (NOW ON TOP) ---
+        self._create_settings_panel(panel_layout)
         
-        panel_layout.addWidget(QLabel("Ổ Đĩa / Thẻ Nhớ", font=QFont("Arial", 12, QFont.Weight.Bold)))
+        # --- Drive List ---
+        self._create_drive_panel(panel_layout)
+
+        master_layout.addWidget(left_container)
+
+    def _create_master_right_panel(self, master_layout):
+        right_container = QFrame()
+        right_container.setObjectName("RightPanel")
+        right_layout = QVBoxLayout(right_container)
+        right_layout.setContentsMargins(12, 12, 12, 12)
+        right_layout.setSpacing(10)
+
+        # --- Main Splitter ---
+        splitter = QSplitter(Qt.Orientation.Horizontal) # Changed back to Horizontal
         
+        # File List Panel
+        file_list_frame = self._create_file_list_panel()
+        splitter.addWidget(file_list_frame)
+        
+        # Log Panel
+        log_frame = self._create_log_panel()
+        splitter.addWidget(log_frame)
+
+        splitter.setStretchFactor(0, 2) # File list gets 2/3 of the space
+        splitter.setStretchFactor(1, 1) # Log gets 1/3 of the space
+        
+        right_layout.addWidget(splitter)
+        master_layout.addWidget(right_container, 1)
+
+    def _create_drive_panel(self, master_layout):
+        drive_frame = QFrame()
+        drive_layout = QVBoxLayout(drive_frame)
+        drive_layout.setContentsMargins(0,0,0,0)
+        
+        header_layout = QHBoxLayout()
+        drive_header_label = QLabel("Thiết Bị & Ổ Đĩa")
+        drive_header_label.setProperty("class", "header-label")
+        header_layout.addWidget(drive_header_label)
+        header_layout.addStretch()
+        self.refresh_button = QPushButton("Làm Mới")
+        self.refresh_button.setIcon(self.icons['refresh'])
+        self.refresh_button.clicked.connect(self.update_drive_list)
+        header_layout.addWidget(self.refresh_button)
+        drive_layout.addLayout(header_layout)
+
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -393,135 +455,129 @@ class AutoCopierApp(QMainWindow):
         self.drive_list_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         
         scroll_area.setWidget(self.drive_list_widget)
+        drive_layout.addWidget(scroll_area)
         
-        panel_layout.addWidget(scroll_area)
+        master_layout.addWidget(drive_frame, 1) # Make it stretch
 
-        refresh_button = QPushButton("Làm Mới")
-        refresh_button.clicked.connect(self.update_drive_list)
-        panel_layout.addWidget(refresh_button)
-        
-        master_layout.addWidget(left_panel)
+    def _create_settings_panel(self, master_layout):
+        settings_frame = QFrame()
+        layout = QVBoxLayout(settings_frame)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(10)
 
-    def _create_top_right_controls(self, master_layout):
-        right_panel = QWidget()
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-
-        # Destination Frame
-        dest_frame = QFrame()
-        dest_frame.setProperty("class", "card")
-        dest_layout = QGridLayout(dest_frame)
-        dest_layout.addWidget(QLabel("Thư Mục Đích:", font=QFont("Arial", 10, QFont.Weight.Bold)), 0, 0, 1, 3)
+        # --- Destination ---
+        dest_group = QFrame()
+        dest_group.setObjectName("SettingsGroup")
+        dest_layout = QGridLayout(dest_group)
+        dest_header_label = QLabel("Thư Mục Đích")
+        dest_header_label.setProperty("class", "group-header-label")
+        dest_layout.addWidget(dest_header_label, 0, 0, 1, 2)
         self.dest_entry = QLineEdit(self.destination_path)
+        self.dest_entry.setPlaceholderText("Chọn một thư mục để lưu file...")
         self.dest_entry.setReadOnly(True)
-        dest_layout.addWidget(self.dest_entry, 1, 0, 1, 2)
-        browse_button = QPushButton("...")
+        dest_layout.addWidget(self.dest_entry, 1, 0)
+        browse_button = QPushButton()
+        browse_button.setIcon(self.icons['folder'])
         browse_button.setFixedWidth(40)
         browse_button.clicked.connect(self.browse_destination)
-        dest_layout.addWidget(browse_button, 1, 2)
+        dest_layout.addWidget(browse_button, 1, 1)
+        layout.addWidget(dest_group)
+
+        # --- Copy Settings ---
+        copy_group = QFrame()
+        copy_group.setObjectName("SettingsGroup")
+        copy_layout = QGridLayout(copy_group)
+        copy_layout.setSpacing(8)
+        copy_header_label = QLabel("Tùy Chỉnh Sao Chép")
+        copy_header_label.setProperty("class", "group-header-label")
+        copy_layout.addWidget(copy_header_label, 0, 0, 1, 2)
         
-        # Mode & Settings
-        mode_settings_layout = QHBoxLayout()
-        
-        mode_frame = QFrame()
-        mode_frame.setProperty("class", "card")
-        mode_layout = QVBoxLayout(mode_frame)
-        mode_layout.addWidget(QLabel("Chế Độ", font=QFont("Arial", 10, QFont.Weight.Bold)))
-        self.mode_switch = QCheckBox("Tự Động")
-        self.mode_switch.stateChanged.connect(self.toggle_auto_mode)
-        mode_layout.addWidget(self.mode_switch)
-        
-        settings_frame = QFrame()
-        settings_frame.setProperty("class", "card")
-        settings_layout = QGridLayout(settings_frame)
-        settings_layout.addWidget(QLabel("Cài Đặt Nâng Cao", font=QFont("Arial", 10, QFont.Weight.Bold)), 0, 0, 1, 2)
-        settings_layout.addWidget(QLabel("Các loại file:"), 1, 0)
+        copy_layout.addWidget(QLabel("Loại file:"), 1, 0)
         self.ext_entry = QLineEdit(self.file_extensions)
         self.ext_entry.textChanged.connect(self.save_app_config)
-        settings_layout.addWidget(self.ext_entry, 1, 1)
-        settings_layout.addWidget(QLabel("Khi file trùng:"), 2, 0)
+        copy_layout.addWidget(self.ext_entry, 1, 1)
+
+        copy_layout.addWidget(QLabel("Khi file trùng:"), 2, 0)
         self.conflict_menu = QComboBox()
         self.conflict_menu.addItems(["Bỏ Qua", "Ghi Đè", "Đổi Tên"])
         self.conflict_menu.setCurrentText(self.conflict_policy)
         self.conflict_menu.currentTextChanged.connect(self.save_app_config)
-        settings_layout.addWidget(self.conflict_menu, 2, 1)
+        copy_layout.addWidget(self.conflict_menu, 2, 1)
+        layout.addWidget(copy_group)
 
-        mode_settings_layout.addWidget(mode_frame)
-        mode_settings_layout.addWidget(settings_frame, 1)
+        # --- Actions & Progress ---
+        action_group = QFrame()
+        action_group.setObjectName("SettingsGroup")
+        action_layout = QVBoxLayout(action_group)
+        
+        mode_layout = QHBoxLayout()
+        self.mode_switch = QCheckBox("Chế Độ Tự Động")
+        self.mode_switch.stateChanged.connect(self.toggle_auto_mode)
+        self.delete_checkbox = QCheckBox("Xóa sạch thẻ sau khi chép")
+        self.delete_checkbox.stateChanged.connect(lambda state: setattr(self, 'delete_after_copy', state == Qt.CheckState.Checked.value))
+        mode_layout.addWidget(self.mode_switch)
+        mode_layout.addStretch()
+        mode_layout.addWidget(self.delete_checkbox)
+        action_layout.addLayout(mode_layout)
 
-        right_layout.addWidget(dest_frame)
-        right_layout.addLayout(mode_settings_layout)
+        select_layout = QHBoxLayout()
+        self.select_all_button = QPushButton("Chọn Tất Cả")
+        self.select_all_button.setIcon(self.icons['select_all'])
+        self.select_all_button.clicked.connect(self.select_all_videos)
+        self.deselect_all_button = QPushButton("Bỏ Chọn")
+        self.deselect_all_button.setIcon(self.icons['deselect'])
+        self.deselect_all_button.clicked.connect(self.deselect_all_videos)
+        select_layout.addWidget(self.select_all_button)
+        select_layout.addWidget(self.deselect_all_button)
+        action_layout.addLayout(select_layout)
 
-        master_layout.addWidget(right_panel, 1)
+        self.copy_button = QPushButton("Bắt Đầu Sao Chép")
+        self.copy_button.setIcon(self.icons['start'])
+        self.copy_button.setObjectName("CopyButton")
+        self.copy_button.clicked.connect(self.start_manual_copy)
+        action_layout.addWidget(self.copy_button)
 
-    def _create_file_list_panel(self, master_layout):
+        self._create_progress_frame(action_layout) # Add progress bar here
+        layout.addWidget(action_group)
+        
+        master_layout.addWidget(settings_frame)
+
+    def _create_file_list_panel(self):
         file_list_container = QFrame()
-        file_list_container.setProperty("class", "card")
         layout = QVBoxLayout(file_list_container)
-        layout.addWidget(QLabel("Danh Sách File", font=QFont("Arial", 12, QFont.Weight.Bold)))
+        layout.setContentsMargins(0,0,0,0)
+        layout.addWidget(QLabel("Danh Sách Tệp Tin", font=QFont("Arial", 12, QFont.Weight.Bold)))
         
         self.video_tree = QTreeWidget()
         layout.addWidget(self.video_tree)
-        
-        master_layout.addWidget(file_list_container, 1)
+        return file_list_container
 
-    def _create_log_panel(self, master_layout):
+    def _create_log_panel(self):
         log_container = QFrame()
-        log_container.setProperty("class", "card")
         layout = QVBoxLayout(log_container)
+        layout.setContentsMargins(0,0,0,0)
         layout.addWidget(QLabel("Nhật Ký Hoạt Động", font=QFont("Arial", 12, QFont.Weight.Bold)))
         
         self.log_textbox = QTextEdit()
         self.log_textbox.setReadOnly(True)
-        self.log_textbox.setFont(QFont("Courier New", 10))
+        self.log_textbox.setFont(QFont("Courier New", 9))
         layout.addWidget(self.log_textbox)
-
-        master_layout.addWidget(log_container, 1)
+        return log_container
 
     def _create_progress_frame(self, master_layout):
         self.progress_frame = QFrame()
-        self.progress_frame.setProperty("class", "card")
-        layout = QGridLayout(self.progress_frame)
+        layout = QVBoxLayout(self.progress_frame)
+        layout.setContentsMargins(0,5,0,0)
         self.progress_status_label = QLabel("Sẵn sàng")
-        self.progress_speed_label = QLabel("")
-        self.progress_speed_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setValue(0)
         
-        layout.addWidget(self.progress_status_label, 0, 0)
-        layout.addWidget(self.progress_speed_label, 0, 1)
-        layout.addWidget(self.progress_bar, 1, 0, 1, 2)
+        layout.addWidget(self.progress_status_label)
+        layout.addWidget(self.progress_bar)
         
         master_layout.addWidget(self.progress_frame)
         self.progress_frame.hide()
-
-    def _create_action_frame(self, master_layout):
-        action_frame = QFrame()
-        action_frame.setProperty("class", "card")
-        layout = QHBoxLayout(action_frame)
-        
-        self.select_all_button = QPushButton("Chọn Tất Cả")
-        self.select_all_button.clicked.connect(self.select_all_videos)
-        self.deselect_all_button = QPushButton("Bỏ Chọn Tất Cả")
-        self.deselect_all_button.clicked.connect(self.deselect_all_videos)
-        
-        self.delete_checkbox = QCheckBox("Xóa sạch thẻ sau khi chép")
-        self.delete_checkbox.stateChanged.connect(lambda state: setattr(self, 'delete_after_copy', state == Qt.CheckState.Checked.value))
-        
-        self.copy_button = QPushButton("Sao Chép Thủ Công")
-        self.copy_button.setObjectName("CopyButton")
-        self.copy_button.clicked.connect(self.start_manual_copy)
-
-        layout.addWidget(self.select_all_button)
-        layout.addWidget(self.deselect_all_button)
-        layout.addSpacing(20)
-        layout.addWidget(self.delete_checkbox)
-        layout.addStretch(1)
-        layout.addWidget(self.copy_button)
-        
-        master_layout.addWidget(action_frame)
 
     def setup_treeview(self):
         headers = ["Trạng Thái", "Tên Tệp", "Kích Thước", "Thiết Bị", "Thời Gian", "Tiến Trình"]
@@ -593,9 +649,15 @@ class AutoCopierApp(QMainWindow):
 
         for drive in current_drives:
             if drive.mountpoint not in self.drive_widgets:
+                try:
+                    usage = psutil.disk_usage(drive.mountpoint)
+                    total_gb = usage.total / (1024**3)
+                except Exception:
+                    total_gb = 0
+                
                 drive_label = get_drive_name_from_mountpoint(drive.mountpoint)
-                description = f"{drive_label} ({drive.fstype})" if drive_label and drive_label != "/" else f"{drive.device} ({drive.fstype})"
-                widget = DriveWidget(drive.mountpoint, description)
+                description = f"{drive.fstype}"
+                widget = DriveWidget(drive.mountpoint, description, total_gb)
                 widget.selection_changed.connect(self.on_drive_selection_changed)
                 self.drive_list_layout.addWidget(widget)
                 self.drive_widgets[drive.mountpoint] = widget
@@ -960,130 +1022,181 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     
     # Apply dark theme
-    apply_stylesheet(app, theme='dark_teal.xml')
+    apply_stylesheet(app, theme='dark_blue.xml')
     
     # Custom styling
     app.setStyleSheet("""
-        /* --- Brand Colors ---
-           Orange:  #F07B3F
-           Green:   #21BF73
-           Blue:    #2D9CDB
-           Dark BG: #1E1F24
-           Card:    #2A2D34
-           Border:  #3A3F47
-           Text:    #E6E8EB
+        /* --- Base Colors (from dark_blue.xml) ---
+           Primary BG: #282c34 (Slightly lighter dark)
+           Secondary BG: #21252b (Darker base)
+           Header/Card BG: #2c313a
+           Border: #3e4451
+           Text: #abb2bf (Softer white)
+           Text Disabled: #5c6370
+           Accent Blue: #61afef
+           Accent Green: #98c379
+           Accent Red: #e06c75
+           Accent Yellow: #e5c07b
+           Accent Magenta: #c678dd
         */
+        
+        /* --- Main Panels --- */
+        #LeftPanel {
+            background-color: #21252b;
+            border-right: 1px solid #3e4451;
+        }
+        #RightPanel {
+            background-color: #282c34;
+        }
+        
+        /* --- General Widgets --- */
         QWidget { 
-            color: #E6E8EB; 
-            font-family: "Inter", "Arial", sans-serif; 
-            background-color: #1E1F24; 
+            color: #abb2bf; 
+            font-family: "SF Pro Display", "Inter", "Arial", sans-serif; 
         }
-
-        /* Cards / Panels */
-        QFrame.card {
-            background-color: #2A2D34;
-            border: 1px solid #3A3F47;
-            border-radius: 12px;
+        QLabel {
+            background-color: transparent;
         }
-
-        /* Headings */
-        QLabel[heading="true"] {
+        .header-label {
             font-size: 16px;
-            font-weight: 700;
+            font-weight: 600;
+            color: #fcfcfc;
         }
-
-        /* Buttons */
-        QPushButton {
-            background-color: #2D9CDB; /* Blue default */
-            color: #FFFFFF;
-            border: none;
-            padding: 8px 14px;
+        .group-header-label {
+            font-size: 14px;
+            font-weight: 500;
+            color: #fcfcfc;
+            padding-bottom: 4px;
+        }
+        
+        /* --- Group Boxes --- */
+        #SettingsGroup {
+            background-color: #2c313a;
             border-radius: 8px;
         }
-        QPushButton:hover { background-color: #248AC3; }
-        QPushButton:pressed { background-color: #1F79A9; }
-        QPushButton:disabled { background-color: #3A3F47; color: #9AA3AC; }
 
-        /* Primary action button */
-        QPushButton#CopyButton { background-color: #F07B3F; font-weight: 700; }
-        QPushButton#CopyButton:hover { background-color: #D96E39; }
-        QPushButton#CopyButton:pressed { background-color: #C26134; }
-
-        /* Checkboxes / Switch-like look */
-        QCheckBox { spacing: 8px; }
-        QCheckBox::indicator {
-            width: 22px; height: 22px;
-            border-radius: 5px;
-            border: 1px solid #3A3F47;
-            background: #1E1F24;
-        }
-        QCheckBox::indicator:checked { background: #21BF73; border-color: #21BF73; }
-        QCheckBox::indicator:hover { border-color: #2D9CDB; }
-
-        /* Line Edits */
-        QLineEdit {
-            background: #1E1F24; color: #E6E8EB;
-            border: 1px solid #3A3F47; border-radius: 8px; padding: 6px 8px;
-        }
-        QLineEdit:focus { border-color: #2D9CDB; }
-
-        /* ComboBox */
-        QComboBox {
-            background: #1E1F24; color: #E6E8EB;
-            border: 1px solid #3A3F47; border-radius: 8px; padding: 6px 8px;
-        }
-        QComboBox QAbstractItemView { background: #1E1F24; color: #E6E8EB; selection-background-color: #2D9CDB; }
-
-        /* Progress Bar */
-        QProgressBar {
-            border: 1px solid #3A3F47;
+        /* --- Buttons --- */
+        QPushButton {
+            background-color: #3e4451;
+            color: #abb2bf;
+            border: none;
+            padding: 8px 12px;
             border-radius: 6px;
-            background: #1E1F24;
-            text-align: center;
-            color: #9AA3AC;
-            height: 10px;
+            font-weight: 500;
         }
-        QProgressBar::chunk { background-color: #2D9CDB; border-radius: 6px; }
+        QPushButton:hover { background-color: #4b5263; color: #fcfcfc; }
+        QPushButton:pressed { background-color: #61afef; color: #ffffff; }
+        QPushButton:disabled { background-color: #2c313a; color: #5c6370; }
 
-        /* Success / Warning / Error accents (via foreground color) */
-        /* Applied programmatically; keeping palette alignment here */
+        /* Primary Action Button */
+        #CopyButton { 
+            background-color: #61afef; 
+            color: #ffffff;
+            font-weight: 600; 
+            padding: 10px 12px;
+        }
+        #CopyButton:hover { background-color: #7abfff; }
+        #CopyButton:pressed { background-color: #4a9ae1; }
+        #CopyButton:disabled { background-color: #2c313a; color: #5c6370; }
 
-        /* QTree (file list) */
+        /* --- Checkboxes --- */
+        QCheckBox { spacing: 8px; background-color: transparent; }
+        QCheckBox::indicator {
+            width: 18px; height: 18px;
+            border-radius: 4px;
+            border: 2px solid #3e4451;
+            background: #282c34;
+        }
+        QCheckBox::indicator:checked { 
+            background: #61afef; 
+            border-color: #61afef; 
+            image: url(check.png); /* You'd need a check.png or use qtawesome here */
+        }
+        QCheckBox::indicator:hover { border-color: #61afef; }
+
+        /* --- Line Edits & ComboBox --- */
+        QLineEdit, QComboBox {
+            background: #21252b; color: #abb2bf;
+            border: 1px solid #3e4451; border-radius: 6px; padding: 8px;
+        }
+        QLineEdit:focus, QComboBox:focus { border-color: #61afef; }
+        QComboBox QAbstractItemView { 
+            background: #21252b; color: #abb2bf; 
+            selection-background-color: #61afef; 
+            border: 1px solid #3e4451;
+        }
+
+        /* --- Progress Bar (Overall) --- */
+        QProgressBar {
+            border: none;
+            border-radius: 4px;
+            background: #3e4451;
+            text-align: center;
+            color: #90a4ae;
+            height: 8px;
+        }
+        QProgressBar::chunk { background-color: #61afef; border-radius: 4px; }
+        
+        /* --- Drive Widget Specific --- */
+        #DriveWidgetFrame {
+            background-color: #2c313a;
+            border: 1px solid #3e4451;
+            border-radius: 8px;
+            transition: background-color 0.3s ease;
+        }
+        #DriveWidgetFrame[checked="true"] {
+            background-color: #3e4451;
+            border: 1px solid #61afef;
+        }
+        #DriveNameLabel { font-size: 14px; font-weight: 600; color: #fcfcfc; }
+        #DriveDescLabel { color: #828a9a; }
+        #DriveDescLabel[status="success"] { color: #98c379; font-weight: 500; }
+        #DriveSpeedLabel { color: #98c379; font-weight: 500; }
+        #DriveProgressBar { height: 4px; border-radius: 2px; border: none; background-color: #3e4451; }
+        #DriveProgressBar::chunk { background-color: #61afef; border-radius: 2px; }
+
+        /* --- QTree (file list) --- */
         QTreeWidget {
-            background: #1E1F24; color: #E6E8EB;
-            border: 1px solid #3A3F47; border-radius: 8px;
+            background: #282c34; color: #abb2bf;
+            border: none;
+            alternate-background-color: #2c313a;
         }
         QHeaderView::section {
-            background: #2A2D34; color: #E6E8EB;
-            border: none; padding: 6px; font-weight: 700;
+            background: #21252b; color: #fcfcfc;
+            border: none; padding: 8px; font-weight: 600;
         }
-        QTreeWidget::item:selected { background: rgba(240, 123, 63, 0.25); }
-        QTreeWidget::item:hover { background: rgba(45, 156, 219, 0.15); }
-
-        /* Scrollbars */
+        QTreeWidget::item:selected { background: rgba(97, 175, 239, 0.2); border-left: 2px solid #61afef; }
+        QTreeWidget::item:hover { background: rgba(97, 175, 239, 0.1); }
+        
+        /* --- Scroll Area & Scrollbars --- */
+        QScrollArea { border: none; background-color: transparent; }
         QScrollBar:vertical {
-            background: #1E1F24; width: 10px; margin: 0px; border-radius: 5px;
+            background: transparent; width: 12px; margin: 0;
         }
         QScrollBar::handle:vertical {
-            background: #3A3F47; min-height: 20px; border-radius: 5px;
+            background: #3e4451; min-height: 25px; border-radius: 6px;
         }
-        QScrollBar::handle:vertical:hover { background: #4A515A; }
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-
-        QScrollBar:horizontal {
-            background: #1E1F24; height: 10px; margin: 0px; border-radius: 5px;
+        QScrollBar::handle:vertical:hover { background: #4b5263; }
+        
+        /* --- Splitter --- */
+        QSplitter::handle {
+             background-color: #3e4451;
         }
-        QScrollBar::handle:horizontal {
-            background: #3A3F47; min-width: 20px; border-radius: 5px;
+        QSplitter::handle:horizontal {
+            width: 1px;
         }
-        QScrollBar::handle:horizontal:hover { background: #4A515A; }
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
-
-        /* Labels with subtle secondary text */
-        QLabel[secondary="true"] { color: #9AA3AC; }
-
-        /* Drive speed label highlight (Green) */
-        QLabel#DriveSpeed { color: #21BF73; font-weight: 600; }
+        QSplitter::handle:hover {
+            background-color: #61afef;
+        }
+        
+        /* --- Log Text Box --- */
+        QTextEdit {
+            background-color: #21252b;
+            border: none;
+            color: #828a9a;
+            font-size: 11px;
+        }
+        
     """)
     
     window = AutoCopierApp()

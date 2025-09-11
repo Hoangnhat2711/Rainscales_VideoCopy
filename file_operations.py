@@ -3,7 +3,7 @@ import shutil
 import time
 from datetime import datetime
 import psutil
-import hashlib
+import xxhash # Thay thế hashlib
 
 def get_required_space(file_paths):
     """Calculate the total disk space required for a list of files."""
@@ -81,13 +81,13 @@ def _copy_file_with_progress(source_path, dest_path, status_callback):
     shutil.copystat(source_path, dest_path)
 
 def _calculate_checksum(file_path):
-    """Calculates the SHA256 checksum for a file."""
-    sha256_hash = hashlib.sha256()
+    """Calculates the xxHash64 checksum for a file for maximum speed."""
+    x_hash = xxhash.xxh64()
     with open(file_path, "rb") as f:
         # Read and update hash in chunks of 4K
         for byte_block in iter(lambda: f.read(4096), b""):
-            sha256_hash.update(byte_block)
-    return sha256_hash.hexdigest()
+            x_hash.update(byte_block)
+    return x_hash.hexdigest()
 
 def _handle_conflict(dest_path):
     """Generate a new file name to avoid conflict."""

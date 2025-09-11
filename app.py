@@ -11,9 +11,9 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QLineEdit, QCheckBox, QFrame, QProgressBar, QScrollArea,
     QComboBox, QTreeWidget, QTreeWidgetItem, QTextEdit, QFileDialog, QMessageBox,
-    QSizePolicy, QHeaderView, QSplitter
+    QSizePolicy, QHeaderView, QSplitter, QGraphicsDropShadowEffect
 )
-from PySide6.QtCore import Qt, QThread, Signal, QObject, Slot
+from PySide6.QtCore import Qt, QThread, Signal, QObject, Slot, QEasingCurve, QPropertyAnimation
 from PySide6.QtGui import QFont, QColor, QPalette, QIcon, QPixmap
 
 # --- Import theme library ---
@@ -181,60 +181,76 @@ class DriveWidget(QWidget):
         self.container_frame.setObjectName("DriveWidgetFrame")
         
         frame_layout = QGridLayout(self.container_frame)
-        frame_layout.setContentsMargins(10, 8, 10, 8)
+        frame_layout.setContentsMargins(12, 12, 12, 12)
         frame_layout.setSpacing(8)
+        frame_layout.setColumnStretch(2, 1)
 
         self.checkbox = QCheckBox()
         self.checkbox.stateChanged.connect(self.on_toggle)
         frame_layout.addWidget(self.checkbox, 0, 0, 2, 1, Qt.AlignmentFlag.AlignTop)
 
-        drive_icon = qta.icon('fa5s.hdd', color='#fcfcfc')
-        icon_label = QLabel()
-        icon_label.setPixmap(drive_icon.pixmap(22, 22))
-        frame_layout.addWidget(icon_label, 0, 1, 2, 1, Qt.AlignmentFlag.AlignTop)
+        drive_icon_label = QLabel()
+        drive_icon_label.setPixmap(qta.icon('fa5s.hdd', color='#DCE1E8').pixmap(24, 24))
+        frame_layout.addWidget(drive_icon_label, 0, 1, 2, 1, Qt.AlignmentFlag.AlignTop)
 
-        self.name_label = QLabel(get_drive_name_from_mountpoint(mountpoint))
+        self.name_label = QLabel(f"<b>{get_drive_name_from_mountpoint(mountpoint)}</b>")
         self.name_label.setObjectName("DriveNameLabel")
         frame_layout.addWidget(self.name_label, 0, 2)
         
+        self.status_icon = QLabel()
+        frame_layout.addWidget(self.status_icon, 0, 3, Qt.AlignmentFlag.AlignRight)
+
         self.speed_label = QLabel("")
         self.speed_label.setObjectName("DriveSpeedLabel")
         self.speed_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        frame_layout.addWidget(self.speed_label, 0, 3)
+        frame_layout.addWidget(self.speed_label, 0, 4)
         
         desc_text = f"{total_size_gb:.1f} GB | {description}"
         self.description_label = QLabel(desc_text)
         self.description_label.setObjectName("DriveDescLabel")
-        frame_layout.addWidget(self.description_label, 1, 2, 1, 2)
-
-        frame_layout.setColumnStretch(2, 1)
+        frame_layout.addWidget(self.description_label, 1, 2, 1, 3)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(4)
+        self.progress_bar.setFixedHeight(3)
         self.progress_bar.setValue(0)
         self.progress_bar.setObjectName("DriveProgressBar")
         
         main_layout.addWidget(self.container_frame)
         main_layout.addWidget(self.progress_bar)
 
+        # Animation for selection
+        self.animation = QPropertyAnimation(self.container_frame, b"styleSheet")
+        self.animation.setDuration(200)
+
     def on_toggle(self, state):
         self.selection_changed.emit(self.mountpoint, state == Qt.CheckState.Checked.value)
+        start_style = self.container_frame.styleSheet()
         if state == Qt.CheckState.Checked.value:
             self.container_frame.setProperty("checked", "true")
+            end_style = "QFrame#DriveWidgetFrame { background-color: #2C313A; border: 1px solid #5585FF; }"
         else:
             self.container_frame.setProperty("checked", "false")
+            end_style = "QFrame#DriveWidgetFrame { background-color: #23272D; border: 1px solid #3A404A; }"
+
+        # Animate the stylesheet change
+        self.animation.setStartValue(start_style)
+        self.animation.setEndValue(end_style)
+        self.animation.start()
+        
+        # This ensures the property is set for static styling if needed
         self.container_frame.style().polish(self.container_frame)
 
-
     def start_scan(self):
-        self.progress_bar.setRange(0, 0) # Indeterminate mode
+        self.progress_bar.setRange(0, 0)
         self.checkbox.setEnabled(False)
+        self.status_icon.setPixmap(qta.icon('fa5s.spinner', color='#FFC857', animation=qta.Spin(self.status_icon)).pixmap(16,16))
 
     def finish_scan(self):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
         self.checkbox.setEnabled(True)
+        self.status_icon.setPixmap(qta.icon('fa5s.check-circle', color='#36D593').pixmap(16,16))
 
     def reset(self):
         self.checkbox.setChecked(False)
@@ -243,7 +259,7 @@ class DriveWidget(QWidget):
         self.clear_speed()
         self.description_label.setProperty("status", "")
         self.description_label.style().polish(self.description_label)
-
+        self.status_icon.clear()
 
     def show_ejected_status(self):
         self.checkbox.setEnabled(False)
@@ -252,6 +268,7 @@ class DriveWidget(QWidget):
         self.description_label.style().polish(self.description_label)
         self.progress_bar.setValue(100)
         self.clear_speed()
+        self.status_icon.setPixmap(qta.icon('fa5s.check-circle', color='#36D593').pixmap(16,16))
 
     def update_speed(self, speed_mbps):
         self.speed_label.setText(f"{speed_mbps:.1f} MB/s")
@@ -267,18 +284,18 @@ class AutoCopierApp(QMainWindow):
         
         # --- Icon Setup ---
         self.icons = {
-            "folder": qta.icon('fa5s.folder-open', color='#ffd740'),
-            "drive": qta.icon('fa5s.hdd', color='#fcfcfc'),
-            "settings": qta.icon('fa5s.cog', color='#fcfcfc'),
-            "start": qta.icon('fa5s.play-circle', color='#fcfcfc'),
-            "select_all": qta.icon('fa5s.check-double', color='#fcfcfc'),
-            "deselect": qta.icon('fa5s.square', color='#fcfcfc'),
-            "refresh": qta.icon('fa5s.sync-alt', color='#fcfcfc')
+            "folder": qta.icon('fa5s.folder-open', color='#FFFFFF'),
+            "drive": qta.icon('fa5s.database', color_off='#1E1F24'),
+            "settings": qta.icon('fa5s.cog', color='#1E1F24'),
+            "start": qta.icon('fa5s.play', color_off='#FFFFFF'),
+            "select_all": qta.icon('fa5s.check-double', color='#1E1F24'),
+            "deselect": qta.icon('fa5s.square', color='#1E1F24'),
+            "refresh": qta.icon('fa5s.sync-alt', color='#1E1F24')
         }
         
         # --- Window Setup ---
         self.setWindowTitle("Auto Video Copier Pro+")
-        self.setGeometry(100, 100, 1200, 800) # Increased size
+        self.setGeometry(100, 100, 1280, 800) # Increased size
         self.setWindowIcon(self.icons["drive"])
 
         # --- App State Variables ---
@@ -389,6 +406,14 @@ class AutoCopierApp(QMainWindow):
         # --- Master Right Panel (Tasks & Logs) with Splitter ---
         self._create_master_right_panel(main_layout)
 
+    def _apply_shadow_effect(self, widget):
+        shadow = QGraphicsDropShadowEffect()
+        shadow.setBlurRadius(25)
+        shadow.setXOffset(0)
+        shadow.setYOffset(5)
+        shadow.setColor(QColor(0, 0, 0, 80))
+        widget.setGraphicsEffect(shadow)
+
     def _create_master_left_panel(self, master_layout):
         left_container = QFrame()
         left_container.setObjectName("LeftPanel")
@@ -442,6 +467,7 @@ class AutoCopierApp(QMainWindow):
         header_layout.addStretch()
         self.refresh_button = QPushButton("Làm Mới")
         self.refresh_button.setIcon(self.icons['refresh'])
+        self.refresh_button.setObjectName("IconButton")
         self.refresh_button.clicked.connect(self.update_drive_list)
         header_layout.addWidget(self.refresh_button)
         drive_layout.addLayout(header_layout)
@@ -478,6 +504,7 @@ class AutoCopierApp(QMainWindow):
         dest_layout.addWidget(self.dest_entry, 1, 0)
         browse_button = QPushButton()
         browse_button.setIcon(self.icons['folder'])
+        browse_button.setObjectName("IconButton")
         browse_button.setFixedWidth(40)
         browse_button.clicked.connect(self.browse_destination)
         dest_layout.addWidget(browse_button, 1, 1)
@@ -531,7 +558,7 @@ class AutoCopierApp(QMainWindow):
         select_layout.addWidget(self.deselect_all_button)
         action_layout.addLayout(select_layout)
 
-        self.copy_button = QPushButton("Bắt Đầu Sao Chép")
+        self.copy_button = QPushButton("SAO CHÉP NGAY")
         self.copy_button.setIcon(self.icons['start'])
         self.copy_button.setObjectName("CopyButton")
         self.copy_button.clicked.connect(self.start_manual_copy)
@@ -539,6 +566,10 @@ class AutoCopierApp(QMainWindow):
 
         self._create_progress_frame(action_layout) # Add progress bar here
         layout.addWidget(action_group)
+        
+        self._apply_shadow_effect(dest_group)
+        self._apply_shadow_effect(copy_group)
+        self._apply_shadow_effect(action_group)
         
         master_layout.addWidget(settings_frame)
 
@@ -1021,182 +1052,140 @@ DriveWidget.customEvent = customEvent_patch
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     
-    # Apply dark theme
-    apply_stylesheet(app, theme='dark_blue.xml')
+    # Apply light theme
+    apply_stylesheet(app, theme='light_amber.xml') 
     
     # Custom styling
     app.setStyleSheet("""
-        /* --- Base Colors (from dark_blue.xml) ---
-           Primary BG: #282c34 (Slightly lighter dark)
-           Secondary BG: #21252b (Darker base)
-           Header/Card BG: #2c313a
-           Border: #3e4451
-           Text: #abb2bf (Softer white)
-           Text Disabled: #5c6370
-           Accent Blue: #61afef
-           Accent Green: #98c379
-           Accent Red: #e06c75
-           Accent Yellow: #e5c07b
-           Accent Magenta: #c678dd
+        /* --- Brand Colors on Light BG ---
+           Primary BG: #FFFFFF
+           Secondary BG (Panels): #F5F5F5
+           Card BG: #FFFFFF
+           Border: #D0D0D0
+           Text Primary: #1E1F24
+           Text Secondary: #6a737d
+           Accent Orange: #F07B3F (Primary Action)
+           Accent Green: #21BF73 (Success)
+           Accent Blue: #2D9CDB (Interactive / Progress)
         */
         
         /* --- Main Panels --- */
-        #LeftPanel {
-            background-color: #21252b;
-            border-right: 1px solid #3e4451;
-        }
-        #RightPanel {
-            background-color: #282c34;
-        }
+        #LeftPanel { background-color: #F5F5F5; border-right: 1px solid #D0D0D0; }
+        #RightPanel { background-color: #FFFFFF; }
         
         /* --- General Widgets --- */
         QWidget { 
-            color: #abb2bf; 
-            font-family: "SF Pro Display", "Inter", "Arial", sans-serif; 
+            color: #1E1F24; 
+            font-family: ".SF NS", "Inter", "Arial", sans-serif; 
         }
-        QLabel {
-            background-color: transparent;
+        QLabel { background-color: transparent; }
+        .header-label, .group-header-label {
+            font-weight: 700;
+            color: #1E1F24;
         }
-        .header-label {
-            font-size: 16px;
-            font-weight: 600;
-            color: #fcfcfc;
-        }
-        .group-header-label {
-            font-size: 14px;
-            font-weight: 500;
-            color: #fcfcfc;
-            padding-bottom: 4px;
-        }
+        .header-label { font-size: 18px; padding: 8px 0; }
+        .group-header-label { font-size: 14px; margin-bottom: 6px; }
+        b { color: #1E1F24; font-weight: 600; }
         
-        /* --- Group Boxes --- */
+        /* --- Group Boxes (Cards) --- */
         #SettingsGroup {
-            background-color: #2c313a;
+            background-color: #FFFFFF;
             border-radius: 8px;
+            border: 1px solid #D0D0D0;
         }
 
         /* --- Buttons --- */
         QPushButton {
-            background-color: #3e4451;
-            color: #abb2bf;
-            border: none;
-            padding: 8px 12px;
+            background-color: qlineargradient(spread:pad, x1:0, y1:0, x2:0, y2:1, stop:0 #FFFFFF, stop:1 #F5F5F5);
+            color: #1E1F24;
+            border: 1px solid #D0D0D0;
+            padding: 9px 14px;
             border-radius: 6px;
-            font-weight: 500;
+            font-weight: 600;
         }
-        QPushButton:hover { background-color: #4b5263; color: #fcfcfc; }
-        QPushButton:pressed { background-color: #61afef; color: #ffffff; }
-        QPushButton:disabled { background-color: #2c313a; color: #5c6370; }
+        QPushButton:hover { background-color: #F5F5F5; }
+        QPushButton:pressed { background-color: #E0E0E0; border-color: #C0C0C0; }
+        QPushButton:disabled { background-color: #F5F5F5; color: #9AA3AC; }
+        
+        #IconButton { background-color: #FFFFFF; }
 
         /* Primary Action Button */
         #CopyButton { 
-            background-color: #61afef; 
-            color: #ffffff;
-            font-weight: 600; 
-            padding: 10px 12px;
+            background-color: #F07B3F; 
+            color: #FFFFFF;
+            border: 1px solid #D96E39;
         }
-        #CopyButton:hover { background-color: #7abfff; }
-        #CopyButton:pressed { background-color: #4a9ae1; }
-        #CopyButton:disabled { background-color: #2c313a; color: #5c6370; }
+        #CopyButton:hover { background-color: #D96E39; }
+        #CopyButton:pressed { background-color: #C26134; }
+        #CopyButton:disabled { background-color: #F5F5F5; color: #9AA3AC; border: 1px solid #D0D0D0; }
 
         /* --- Checkboxes --- */
-        QCheckBox { spacing: 8px; background-color: transparent; }
         QCheckBox::indicator {
-            width: 18px; height: 18px;
-            border-radius: 4px;
-            border: 2px solid #3e4451;
-            background: #282c34;
+            border: 2px solid #D0D0D0;
+            background: #FFFFFF;
         }
         QCheckBox::indicator:checked { 
-            background: #61afef; 
-            border-color: #61afef; 
-            image: url(check.png); /* You'd need a check.png or use qtawesome here */
+            background: #2D9CDB; 
+            border-color: #2D9CDB; 
         }
-        QCheckBox::indicator:hover { border-color: #61afef; }
+        QCheckBox::indicator:hover { border-color: #2D9CDB; }
 
         /* --- Line Edits & ComboBox --- */
         QLineEdit, QComboBox {
-            background: #21252b; color: #abb2bf;
-            border: 1px solid #3e4451; border-radius: 6px; padding: 8px;
+            background: #FFFFFF; color: #1E1F24;
+            border: 1px solid #D0D0D0;
         }
-        QLineEdit:focus, QComboBox:focus { border-color: #61afef; }
+        QLineEdit:focus, QComboBox:focus { border: 1px solid #2D9CDB; }
         QComboBox QAbstractItemView { 
-            background: #21252b; color: #abb2bf; 
-            selection-background-color: #61afef; 
-            border: 1px solid #3e4451;
+            background: #FFFFFF; color: #1E1F24; 
+            selection-background-color: #2D9CDB; 
+            border: 1px solid #D0D0D0;
         }
 
         /* --- Progress Bar (Overall) --- */
         QProgressBar {
-            border: none;
-            border-radius: 4px;
-            background: #3e4451;
-            text-align: center;
-            color: #90a4ae;
-            height: 8px;
+            background: #E0E0E0;
+            height: 12px;
         }
-        QProgressBar::chunk { background-color: #61afef; border-radius: 4px; }
+        QProgressBar::chunk { 
+            background-color: #2D9CDB;
+        }
         
         /* --- Drive Widget Specific --- */
-        #DriveWidgetFrame {
-            background-color: #2c313a;
-            border: 1px solid #3e4451;
-            border-radius: 8px;
-            transition: background-color 0.3s ease;
+        QFrame#DriveWidgetFrame {
+            background-color: #FFFFFF;
+            border: 1px solid #D0D0D0;
         }
-        #DriveWidgetFrame[checked="true"] {
-            background-color: #3e4451;
-            border: 1px solid #61afef;
-        }
-        #DriveNameLabel { font-size: 14px; font-weight: 600; color: #fcfcfc; }
-        #DriveDescLabel { color: #828a9a; }
-        #DriveDescLabel[status="success"] { color: #98c379; font-weight: 500; }
-        #DriveSpeedLabel { color: #98c379; font-weight: 500; }
-        #DriveProgressBar { height: 4px; border-radius: 2px; border: none; background-color: #3e4451; }
-        #DriveProgressBar::chunk { background-color: #61afef; border-radius: 2px; }
+        #DriveDescLabel[status="success"] { color: #21BF73; }
+        #DriveSpeedLabel { color: #21BF73; }
+        #DriveProgressBar { background-color: #E0E0E0; }
+        #DriveProgressBar::chunk { background-color: #2D9CDB; }
 
         /* --- QTree (file list) --- */
         QTreeWidget {
-            background: #282c34; color: #abb2bf;
-            border: none;
-            alternate-background-color: #2c313a;
+            background: #FFFFFF;
+            border: 1px solid #D0D0D0;
         }
         QHeaderView::section {
-            background: #21252b; color: #fcfcfc;
-            border: none; padding: 8px; font-weight: 600;
+            background: #F5F5F5;
+            border-bottom: 1px solid #D0D0D0;
         }
-        QTreeWidget::item:selected { background: rgba(97, 175, 239, 0.2); border-left: 2px solid #61afef; }
-        QTreeWidget::item:hover { background: rgba(97, 175, 239, 0.1); }
+        QTreeWidget::item:selected { background: rgba(240, 123, 63, 0.2); border-left: 3px solid #F07B3F; }
+        QTreeWidget::item:hover { background: rgba(240, 123, 63, 0.1); }
         
-        /* --- Scroll Area & Scrollbars --- */
-        QScrollArea { border: none; background-color: transparent; }
-        QScrollBar:vertical {
-            background: transparent; width: 12px; margin: 0;
-        }
-        QScrollBar::handle:vertical {
-            background: #3e4451; min-height: 25px; border-radius: 6px;
-        }
-        QScrollBar::handle:vertical:hover { background: #4b5263; }
+        /* --- Scrollbars --- */
+        QScrollBar::handle:vertical { background: #D0D0D0; }
+        QScrollBar::handle:vertical:hover { background: #B0B0B0; }
         
         /* --- Splitter --- */
-        QSplitter::handle {
-             background-color: #3e4451;
-        }
-        QSplitter::handle:horizontal {
-            width: 1px;
-        }
-        QSplitter::handle:hover {
-            background-color: #61afef;
-        }
+        QSplitter::handle { background-color: #E0E0E0; }
+        QSplitter::handle:hover { background-color: #F07B3F; }
         
         /* --- Log Text Box --- */
         QTextEdit {
-            background-color: #21252b;
-            border: none;
-            color: #828a9a;
-            font-size: 11px;
+            background-color: #F5F5F5;
+            border: 1px solid #D0D0D0;
         }
-        
     """)
     
     window = AutoCopierApp()

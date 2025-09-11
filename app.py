@@ -217,7 +217,7 @@ class DriveWidget(QWidget):
         is_checked = (state == Qt.CheckState.Checked.value)
         self.selection_changed.emit(self.mountpoint, is_checked)
         self.container_frame.setProperty("checked", "true" if is_checked else "false")
-        self.container_frame.style().repolish(self.container_frame)
+        self.container_frame.style().polish(self.container_frame)
 
     def start_scan(self):
         self.progress_bar.setRange(0, 0)
@@ -237,14 +237,14 @@ class DriveWidget(QWidget):
         self.progress_bar.setValue(0)
         self.clear_speed()
         self.description_label.setProperty("status", "")
-        self.description_label.style().repolish(self.description_label)
+        self.description_label.style().polish(self.description_label)
         self.status_icon.clear()
 
     def show_ejected_status(self):
         self.checkbox.setEnabled(False)
         self.description_label.setText("✔ Đã tháo an toàn")
         self.description_label.setProperty("status", "success")
-        self.description_label.style().repolish(self.description_label)
+        self.description_label.style().polish(self.description_label)
         self.progress_bar.setValue(100)
         self.clear_speed()
         self.status_icon.setPixmap(qta.icon('fa5s.check-circle', color='#32CD32').pixmap(16,16))
